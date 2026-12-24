@@ -1,0 +1,13 @@
+# Compiled binary
+nathair
+
+# Object and dependency files
+*.o
+*.d
+audio/**
+
+
+# Editor and OS files
+*.swp
+*~
+.DS_Store
