@@ -1,10 +1,13 @@
+#define _DEFAULT_SOURCE
+
 #include <raylib.h>
 #include <stdio.h>
+#include <unistd.h>
+#include <time.h>
 
+static const char* PLAYLIST_DIR = "audio";
 
-char* PLAYLIST_DIR = "audio";
-
-void print_timestamp(int currentDuration, int totalDuration, char* title) {
+void print_timestamp(int currentDuration, int totalDuration, const char* title) {
     int minutes = (int) currentDuration / 60;
     int seconds = (int) currentDuration % 60;
 
@@ -29,6 +32,7 @@ int main(void) {
     for (int i = 0; i < musicCount; i++) {
         printf("\rPlaying %s...\n", playlist.paths[i]);
         Music music = LoadMusicStream(playlist.paths[i]);
+        music.looping = false;
 
         PlayMusicStream(music);
 
@@ -36,7 +40,7 @@ int main(void) {
         float currentDuration = 0.0f;
         float displayDuration = 0.0f;
 
-        while (currentDuration <= totalDuration) {
+        while (IsMusicStreamPlaying(music)) {
             UpdateMusicStream(music);
 
             if (displayDuration > currentDuration) break;
@@ -48,12 +52,15 @@ int main(void) {
             
             totalDuration = GetMusicTimeLength(music);
             currentDuration = GetMusicTimePlayed(music);
+            nanosleep(&(struct timespec){ .tv_nsec = 10000000 }, NULL);
         }
+        nanosleep(&(struct timespec){ .tv_sec = 5 }, NULL);
 
         UnloadMusicStream(music);
     }
 
     CloseAudioDevice();
+    UnloadDirectoryFiles(playlist);
 
     return 0;
 }
