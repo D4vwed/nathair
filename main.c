@@ -1,9 +1,18 @@
-#define _DEFAULT_SOURCE
+#ifdef _WIN32
+    #include <windows.h>
+    #define SLEEP_MS(ms) Sleep(ms)
+#else
+    #define _DEFAULT_SOURCE
+    #include <time.h>
+    #define SLEEP_MS(ms) do { \
+        struct timespec ts = { .tv_sec = (ms) / 1000, .tv_nsec = ((ms) % 1000) * 1000000L }; \
+        nanosleep(&ts, NULL); \
+    } while (0)
+#endif
 
 #include <raylib.h>
 #include <stdio.h>
-#include <unistd.h>
-#include <time.h>
+
 
 static const char* PLAYLIST_DIR = "audio";
 
@@ -52,9 +61,9 @@ int main(void) {
             
             totalDuration = GetMusicTimeLength(music);
             currentDuration = GetMusicTimePlayed(music);
-            nanosleep(&(struct timespec){ .tv_nsec = 10000000 }, NULL);
+            SLEEP_MS(10);
         }
-        nanosleep(&(struct timespec){ .tv_sec = 5 }, NULL);
+        SLEEP_MS(5000);
 
         UnloadMusicStream(music);
     }
