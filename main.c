@@ -16,7 +16,7 @@
 
 static const char* PLAYLIST_DIR = "audio";
 
-void print_timestamp(int currentDuration, int totalDuration, const char* title) {
+void printTimestamp(int currentDuration, int totalDuration, const char* title) {
     int minutes = (int) currentDuration / 60;
     int seconds = (int) currentDuration % 60;
 
@@ -27,20 +27,24 @@ void print_timestamp(int currentDuration, int totalDuration, const char* title) 
     fflush(stdout);
 }
 
+
 int main(void) {
     SetTraceLogLevel(LOG_NONE);
 
     FilePathList playlist = LoadDirectoryFilesEx(PLAYLIST_DIR, ".wav;.ogg", false);
-    int musicCount = playlist.count;
-    if (musicCount == 0) {
+    if (playlist.count == 0) {
         fprintf(stderr, "ERROR: Playlist %s is either empty or not found...", PLAYLIST_DIR);
+        return 1;
     }
 
     InitAudioDevice();
+    SetRandomSeed((unsigned int)time(NULL));
+    int* shufflePlaylistIndex = LoadRandomSequence(playlist.count, 0, playlist.count - 1);
 
-    for (int i = 0; i < musicCount; i++) {
-        printf("\rPlaying %s...\n", playlist.paths[i]);
-        Music music = LoadMusicStream(playlist.paths[i]);
+    for (size_t i = 0; i < playlist.count; i++) {
+        char* path = playlist.paths[shufflePlaylistIndex[i]];
+        printf("\rPlaying %s...\n", path);
+        Music music = LoadMusicStream(path);
         music.looping = false;
 
         PlayMusicStream(music);
@@ -55,7 +59,7 @@ int main(void) {
             if (displayDuration > currentDuration) break;
 
             if (currentDuration - displayDuration > 1) {
-                print_timestamp(currentDuration, totalDuration, playlist.paths[i]);
+                printTimestamp(currentDuration, totalDuration, path);
                 displayDuration = currentDuration;
             }
             
