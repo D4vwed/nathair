@@ -12,9 +12,47 @@
 
 #include <raylib.h>
 #include <stdio.h>
+#include <string.h>
 
+#define MAX_FRAMES 1024
 
 static const char* PLAYLIST_DIR = "audio";
+float global_frames[MAX_FRAMES] = { 0 };
+size_t global_count = 0;
+
+void drawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight) {
+    for (int y = 0; y < canvasHeight; y++) {
+        for (int x = 0; x < canvasWidth; x++) {
+            size_t index = (size_t) x * count / canvasWidth;
+
+            int sampleY = (int)((1.0f - samples[index]) * (canvasHeight - 1) / 2.0f);
+            if (sampleY < 0) sampleY = 0;
+            if (sampleY >= canvasHeight) sampleY = canvasHeight - 1;
+
+            if (y == sampleY) fputs("█", stdout);
+            else if (y == canvasHeight / 2) putchar('-');
+            else putchar(' ');
+        }
+        putchar('\n');
+    }
+}
+
+static void framesCallback(void *frames, unsigned int frameCount) {
+    float* in = frames;
+    for (unsigned int i = 0; i < frameCount; i+=2) {
+        float mono = (in[i * 2] + in[i * 2 + 1]) * 0.5f;
+
+        if (global_count < MAX_FRAMES) {
+            global_frames[global_count++] = mono;
+        } else {
+            memmove(global_frames,
+                    global_frames + 1,
+                    (MAX_FRAMES - 1) * sizeof(float));
+
+            global_frames[MAX_FRAMES - 1] = mono;
+        }
+    }
+}
 
 void printTimestamp(int currentDuration, int totalDuration, const char* title) {
     int minutes = (int) currentDuration / 60;
@@ -23,10 +61,8 @@ void printTimestamp(int currentDuration, int totalDuration, const char* title) {
     int totalMinutes = (int) totalDuration / 60;
     int totalSeconds = (int) totalDuration % 60;
 
-    printf("\r\033[K[%02d:%02d / %02d:%02d] %s", minutes, seconds, totalMinutes, totalSeconds, title);
-    fflush(stdout);
+    printf("\r[%02d:%02d / %02d:%02d] %s\n", minutes, seconds, totalMinutes, totalSeconds, title);
 }
-
 
 int main(void) {
     SetTraceLogLevel(LOG_NONE);
@@ -47,22 +83,26 @@ int main(void) {
         Music music = LoadMusicStream(path);
         music.looping = false;
 
+        AttachAudioStreamProcessor(music.stream, framesCallback);
+
         PlayMusicStream(music);
 
         float totalDuration = GetMusicTimeLength(music);
         float currentDuration = 0.0f;
         float displayDuration = 0.0f;
 
+        printf("\033[2J");
         while (IsMusicStreamPlaying(music)) {
             UpdateMusicStream(music);
+            printf("\033[H");
 
             if (displayDuration > currentDuration) break;
 
-            if (currentDuration - displayDuration > 1) {
-                printTimestamp(currentDuration, totalDuration, path);
-                displayDuration = currentDuration;
-            }
-            
+            printTimestamp(currentDuration, totalDuration, path);
+            drawWaveform(global_frames, global_count, 96, 32);
+
+            fflush(stdout);
+                        
             totalDuration = GetMusicTimeLength(music);
             currentDuration = GetMusicTimePlayed(music);
             SLEEP_MS(10);
