@@ -17,23 +17,36 @@
 #define MAX_FRAMES 1024
 
 static const char* PLAYLIST_DIR = "audio";
+static const int SCREEN_WIDTH = 1200;
+static const int SCREEN_HEIGHT = 800;
+
 float global_frames[MAX_FRAMES] = { 0 };
 size_t global_count = 0;
 
-void drawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight) {
-    for (int y = 0; y < canvasHeight; y++) {
-        for (int x = 0; x < canvasWidth; x++) {
-            size_t index = (size_t) x * count / canvasWidth;
+void DrawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color) {
+    if (samples == NULL || count == 0) return;
 
-            int sampleY = (int)((1.0f - samples[index]) * (canvasHeight - 1) / 2.0f);
-            if (sampleY < 0) sampleY = 0;
-            if (sampleY >= canvasHeight) sampleY = canvasHeight - 1;
+    float centerY = canvasHeight / 2.0f;
+    const float scale = (canvasHeight - 1) / 2.0f;
+    
+    for (int x = 0; x < canvasWidth; x++) {
+        size_t index = (size_t) x * count / canvasWidth;
 
-            if (y == sampleY) fputs("█", stdout);
-            else if (y == canvasHeight / 2) putchar('-');
-            else putchar(' ');
+        const float sample = samples[index];
+        float sampleY = centerY - sample * scale;
+
+        if (sampleY < 0) sampleY = 0;
+        if (sampleY >= canvasHeight) sampleY = canvasHeight - 1;
+
+        Vector2 position, size;
+        if (sampleY > centerY) {
+            position = (Vector2){.x = x, .y = centerY};
+            size = (Vector2){.x = 2, .y = sampleY - centerY};
+        } else {
+            position = (Vector2){.x = x, .y = sampleY};
+            size = (Vector2){.x = 2, .y = centerY - sampleY};
         }
-        putchar('\n');
+        DrawRectangleV(position, size, color);
     }
 }
 
@@ -54,18 +67,20 @@ static void framesCallback(void *frames, unsigned int frameCount) {
     }
 }
 
-void printTimestamp(int currentDuration, int totalDuration, const char* title) {
-    int minutes = (int) currentDuration / 60;
-    int seconds = (int) currentDuration % 60;
-
-    int totalMinutes = (int) totalDuration / 60;
-    int totalSeconds = (int) totalDuration % 60;
-
-    printf("\r[%02d:%02d / %02d:%02d] %s\n", minutes, seconds, totalMinutes, totalSeconds, title);
+static const char *formatTimestamp(int currentDuration, int totalDuration, const char* title) {
+    return TextFormat(
+        "[%02d:%02d / %02d:%02d] - %s",
+        currentDuration / 60,
+        currentDuration % 60,
+        totalDuration / 60,
+        totalDuration % 60,
+        title     
+    );
 }
 
 int main(void) {
-    SetTraceLogLevel(LOG_NONE);
+    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "nathair");
+    SetTargetFPS(30);
 
     FilePathList playlist = LoadDirectoryFilesEx(PLAYLIST_DIR, ".wav;.ogg", false);
     if (playlist.count == 0) {
@@ -76,44 +91,69 @@ int main(void) {
     InitAudioDevice();
     SetRandomSeed((unsigned int)time(NULL));
     int* shufflePlaylistIndex = LoadRandomSequence(playlist.count, 0, playlist.count - 1);
+    int currentPlaylistIndex = 0;
 
-    for (size_t i = 0; i < playlist.count; i++) {
-        char* path = playlist.paths[shufflePlaylistIndex[i]];
-        printf("\rPlaying %s...\n", path);
-        Music music = LoadMusicStream(path);
-        music.looping = false;
+    char* path = playlist.paths[shufflePlaylistIndex[currentPlaylistIndex]];
+    Music music = LoadMusicStream(path);
+    music.looping = false;
 
-        AttachAudioStreamProcessor(music.stream, framesCallback);
+    AttachAudioStreamProcessor(music.stream, framesCallback);
 
-        PlayMusicStream(music);
+    PlayMusicStream(music);
 
-        float totalDuration = GetMusicTimeLength(music);
-        float currentDuration = 0.0f;
-        float displayDuration = 0.0f;
+    float totalDuration = GetMusicTimeLength(music);
+    float currentDuration = 0.0f;
 
-        printf("\033[2J");
-        while (IsMusicStreamPlaying(music)) {
-            UpdateMusicStream(music);
-            printf("\033[H");
+    while (!WindowShouldClose()) {
+        if (!IsMusicStreamPlaying(music)) {
+            DetachAudioStreamProcessor(music.stream, framesCallback);
+            UnloadMusicStream(music);
 
-            if (displayDuration > currentDuration) break;
+            currentPlaylistIndex++;
+            if (currentPlaylistIndex > playlist.count) {
+                currentPlaylistIndex = 0;
+            }
 
-            printTimestamp(currentDuration, totalDuration, path);
-            drawWaveform(global_frames, global_count, 96, 32);
+            path = playlist.paths[shufflePlaylistIndex[currentPlaylistIndex]];
+            music = LoadMusicStream(path);
+            music.looping = false;
 
-            fflush(stdout);
-                        
+            AttachAudioStreamProcessor(music.stream, framesCallback);
+
+            PlayMusicStream(music);
+
             totalDuration = GetMusicTimeLength(music);
-            currentDuration = GetMusicTimePlayed(music);
-            SLEEP_MS(10);
+            currentDuration = 0.0f;
         }
-        SLEEP_MS(5000);
+                    
+        UpdateMusicStream(music);
 
-        UnloadMusicStream(music);
+        currentDuration = GetMusicTimePlayed(music);
+
+        int screenWidth = GetScreenWidth();
+        int screenHeight = GetScreenHeight();
+        
+        Color accent = CLITERAL(Color){ 243, 141, 112, 255 };
+
+        const char *timestamp = formatTimestamp(currentDuration, totalDuration, path);
+        int fontSize = 20;
+        int textWidth = MeasureText(timestamp, fontSize);
+
+        BeginDrawing();
+            ClearBackground(CLITERAL(Color){ 44, 37, 37, 255 });
+
+            DrawLine(0, screenHeight / 2, screenWidth, screenHeight / 2, accent);
+            DrawWaveform(global_frames, global_count, screenWidth, screenHeight, accent);
+
+            DrawText(timestamp, (screenWidth - textWidth) / 2, screenHeight - fontSize - 20, fontSize, accent);
+        EndDrawing();
     }
+
 
     CloseAudioDevice();
     UnloadDirectoryFiles(playlist);
-
+    UnloadRandomSequence(shufflePlaylistIndex);
+    CloseWindow();
+    
     return 0;
 }
