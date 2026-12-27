@@ -13,6 +13,7 @@
 #include <raylib.h>
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
 #define MAX_FRAMES 1024
 
@@ -22,6 +23,109 @@ static const int SCREEN_HEIGHT = 800;
 
 float global_frames[MAX_FRAMES] = { 0 };
 size_t global_count = 0;
+
+typedef struct Player {
+    FilePathList playlist;
+    int* shuffledIndices;
+    int currentIndex;
+
+    char* currentTrackPath;
+    Music currentTrack;
+
+    float currentTrackElapsed;
+    float currentTrackDuration;
+} Player;
+
+void DrawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
+static void framesCallback(void *frames, unsigned int frameCount);
+static const char *formatTimestamp(int currentDuration, int totalDuration, const char* title);
+
+int LoadPlaylist(Player* player);
+void LoadTrack(Player* player);
+void UnloadTrack(Player* player);
+
+
+int main(void) {
+    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "nathair");
+    SetTargetFPS(30);
+
+    Player player = (Player) {0};
+
+    LoadPlaylist(&player);
+
+    InitAudioDevice();
+    SetRandomSeed((unsigned int)time(NULL));
+
+    LoadTrack(&player);
+
+    while (!WindowShouldClose()) {
+        if (!IsMusicStreamPlaying(player.currentTrack)) {
+            UnloadTrack(&player);
+
+            int nextIndex = player.currentIndex++;
+            if (nextIndex > player.playlist.count) player.currentIndex = 0;
+
+            LoadTrack(&player);
+        }
+                    
+        UpdateMusicStream(player.currentTrack);
+        player.currentTrackElapsed = GetMusicTimePlayed(player.currentTrack);
+        
+        int screenWidth = GetScreenWidth();
+        int screenHeight = GetScreenHeight();
+        Color accent = CLITERAL(Color){ 243, 141, 112, 255 };
+
+        const char *timestamp = formatTimestamp(
+            player.currentTrackElapsed, 
+            player.currentTrackDuration, 
+            player.currentTrackPath
+        );
+
+        int fontSize = 20;
+        int textWidth = MeasureText(timestamp, fontSize);
+
+        bool ctrlDown = IsKeyDown(KEY_LEFT_CONTROL) || IsKeyDown(KEY_RIGHT_CONTROL);
+
+        if (IsKeyDown(KEY_Q)) break;
+        else if (ctrlDown && IsKeyPressed(KEY_LEFT)) {
+            UnloadTrack(&player);
+            int nextIndex = player.currentIndex--;
+            if (nextIndex < 0) player.currentIndex = player.playlist.count;
+            LoadTrack(&player);
+        }
+        else if (ctrlDown && IsKeyPressed(KEY_RIGHT)) {
+            UnloadTrack(&player);
+            int nextIndex = player.currentIndex++;
+            if (nextIndex > player.playlist.count) player.currentIndex = 0;
+            LoadTrack(&player);
+        }
+        else if (IsKeyPressed(KEY_LEFT)) {
+            float targetPosition = fminf(fmaxf(player.currentTrackElapsed - 5, 0), player.currentTrackDuration) ;
+            SeekMusicStream(player.currentTrack, targetPosition);
+        }
+        else if (IsKeyPressed(KEY_RIGHT)) {
+            float targetPosition = fminf(fmaxf(player.currentTrackElapsed + 5, 0), player.currentTrackDuration) ;
+            SeekMusicStream(player.currentTrack, targetPosition);
+        }
+
+        BeginDrawing();
+            ClearBackground(CLITERAL(Color){ 44, 37, 37, 255 });
+
+            DrawLine(0, screenHeight / 2, screenWidth, screenHeight / 2, accent);
+            DrawWaveform(global_frames, global_count, screenWidth, screenHeight, accent);
+
+            DrawText(timestamp, (screenWidth - textWidth) / 2, screenHeight - fontSize - 20, fontSize, accent);
+        EndDrawing();
+    }
+
+
+    CloseAudioDevice();
+    UnloadDirectoryFiles(player.playlist);
+    UnloadRandomSequence(player.shuffledIndices);
+    CloseWindow();
+    
+    return 0;
+}
 
 void DrawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color) {
     if (samples == NULL || count == 0) return;
@@ -78,82 +182,40 @@ static const char *formatTimestamp(int currentDuration, int totalDuration, const
     );
 }
 
-int main(void) {
-    InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "nathair");
-    SetTargetFPS(30);
+int LoadPlaylist(Player* player) {
+    FilePathList* playlist = &player->playlist;
+    *playlist = LoadDirectoryFilesEx(PLAYLIST_DIR, ".wav;.ogg", false);
 
-    FilePathList playlist = LoadDirectoryFilesEx(PLAYLIST_DIR, ".wav;.ogg", false);
-    if (playlist.count == 0) {
+    player->shuffledIndices = LoadRandomSequence(playlist->count, 0, playlist->count - 1);
+    player->currentIndex = 0;
+
+    if (playlist->count == 0) {
         fprintf(stderr, "ERROR: Playlist %s is either empty or not found...", PLAYLIST_DIR);
         return 1;
     }
 
-    InitAudioDevice();
-    SetRandomSeed((unsigned int)time(NULL));
-    int* shufflePlaylistIndex = LoadRandomSequence(playlist.count, 0, playlist.count - 1);
-    int currentPlaylistIndex = 0;
-
-    char* path = playlist.paths[shufflePlaylistIndex[currentPlaylistIndex]];
-    Music music = LoadMusicStream(path);
-    music.looping = false;
-
-    AttachAudioStreamProcessor(music.stream, framesCallback);
-
-    PlayMusicStream(music);
-
-    float totalDuration = GetMusicTimeLength(music);
-    float currentDuration = 0.0f;
-
-    while (!WindowShouldClose()) {
-        if (!IsMusicStreamPlaying(music)) {
-            DetachAudioStreamProcessor(music.stream, framesCallback);
-            UnloadMusicStream(music);
-
-            currentPlaylistIndex++;
-            if (currentPlaylistIndex > playlist.count) {
-                currentPlaylistIndex = 0;
-            }
-
-            path = playlist.paths[shufflePlaylistIndex[currentPlaylistIndex]];
-            music = LoadMusicStream(path);
-            music.looping = false;
-
-            AttachAudioStreamProcessor(music.stream, framesCallback);
-
-            PlayMusicStream(music);
-
-            totalDuration = GetMusicTimeLength(music);
-            currentDuration = 0.0f;
-        }
-                    
-        UpdateMusicStream(music);
-
-        currentDuration = GetMusicTimePlayed(music);
-
-        int screenWidth = GetScreenWidth();
-        int screenHeight = GetScreenHeight();
-        
-        Color accent = CLITERAL(Color){ 243, 141, 112, 255 };
-
-        const char *timestamp = formatTimestamp(currentDuration, totalDuration, path);
-        int fontSize = 20;
-        int textWidth = MeasureText(timestamp, fontSize);
-
-        BeginDrawing();
-            ClearBackground(CLITERAL(Color){ 44, 37, 37, 255 });
-
-            DrawLine(0, screenHeight / 2, screenWidth, screenHeight / 2, accent);
-            DrawWaveform(global_frames, global_count, screenWidth, screenHeight, accent);
-
-            DrawText(timestamp, (screenWidth - textWidth) / 2, screenHeight - fontSize - 20, fontSize, accent);
-        EndDrawing();
-    }
-
-
-    CloseAudioDevice();
-    UnloadDirectoryFiles(playlist);
-    UnloadRandomSequence(shufflePlaylistIndex);
-    CloseWindow();
-    
     return 0;
+}
+
+void LoadTrack(Player* player) {
+    int index = player->shuffledIndices[player->currentIndex];
+    
+    char* path = player->playlist.paths[index];
+    player->currentTrackPath = path;
+
+    Music* track = &player->currentTrack;
+    *track = LoadMusicStream(path);
+    track->looping = false;
+
+    AttachAudioStreamProcessor(track->stream, framesCallback);
+
+    PlayMusicStream(*track);
+
+    player->currentTrackElapsed = 0.0f;
+    player->currentTrackDuration = GetMusicTimeLength(*track);
+}
+
+void UnloadTrack(Player* player) {
+    DetachAudioStreamProcessor(player->currentTrack.stream, framesCallback);
+    UnloadMusicStream(player->currentTrack);
 }
