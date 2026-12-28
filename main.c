@@ -14,15 +14,22 @@
 #include <stdio.h>
 #include <string.h>
 #include <math.h>
+#include <complex.h>
 
 #define MAX_FRAMES 1024
+#define VISUALIZATION_MODE AMPLITUDE
 
 static const char* PLAYLIST_DIR = "audio";
 static const int SCREEN_WIDTH = 1200;
 static const int SCREEN_HEIGHT = 800;
 
 float global_frames[MAX_FRAMES] = { 0 };
+float global_max = 0;
 size_t global_count = 0;
+
+typedef void (*Callback)(void *frames, unsigned int frameCount);
+
+typedef enum VisualizationMode { AMPLITUDE, FFT } VisualizationMode;
 
 typedef struct Player {
     FilePathList playlist;
@@ -32,12 +39,17 @@ typedef struct Player {
     char* currentTrackPath;
     Music currentTrack;
 
+    Callback callback;
+
     float currentTrackElapsed;
     float currentTrackDuration;
 } Player;
 
-void DrawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
-static void framesCallback(void *frames, unsigned int frameCount);
+void DrawWaveformSingle(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
+void DrawWaveformHalf(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
+static void amplitudeCallback(void *frames, unsigned int frameCount);
+static void fftCallback(void *frames, unsigned int frameCount);
+static void fft(float complex *buf, float complex *out, size_t n, size_t step);
 static const char *formatTimestamp(int currentDuration, int totalDuration, const char* title);
 
 int LoadPlaylist(Player* player);
@@ -51,6 +63,18 @@ int main(void) {
 
     Player player = (Player) {0};
 
+    switch (VISUALIZATION_MODE) {
+        case AMPLITUDE:
+            player.callback = amplitudeCallback;
+            break;
+        case FFT:
+            player.callback = fftCallback;
+            break;
+        default:
+            fprintf(stderr, "Unknown VISUALIZATION_MODE entered...");
+            return 1;
+    }
+
     LoadPlaylist(&player);
 
     InitAudioDevice();
@@ -62,7 +86,7 @@ int main(void) {
         if (!IsMusicStreamPlaying(player.currentTrack)) {
             UnloadTrack(&player);
 
-            int nextIndex = player.currentIndex++;
+            size_t nextIndex = player.currentIndex++;
             if (nextIndex > player.playlist.count) player.currentIndex = 0;
 
             LoadTrack(&player);
@@ -95,7 +119,7 @@ int main(void) {
         }
         else if (ctrlDown && IsKeyPressed(KEY_RIGHT)) {
             UnloadTrack(&player);
-            int nextIndex = player.currentIndex++;
+            size_t nextIndex = player.currentIndex++;
             if (nextIndex > player.playlist.count) player.currentIndex = 0;
             LoadTrack(&player);
         }
@@ -111,8 +135,14 @@ int main(void) {
         BeginDrawing();
             ClearBackground(CLITERAL(Color){ 44, 37, 37, 255 });
 
-            DrawLine(0, screenHeight / 2, screenWidth, screenHeight / 2, accent);
-            DrawWaveform(global_frames, global_count, screenWidth, screenHeight, accent);
+            switch (VISUALIZATION_MODE) {
+                case AMPLITUDE:
+                    DrawWaveformSingle(global_frames, global_count, screenWidth, screenHeight, accent);
+                    break;
+                case FFT:
+                    DrawWaveformHalf(global_frames, global_count, screenWidth, screenHeight, accent);
+                    break;
+            }
 
             DrawText(timestamp, (screenWidth - textWidth) / 2, screenHeight - fontSize - 20, fontSize, accent);
         EndDrawing();
@@ -127,7 +157,7 @@ int main(void) {
     return 0;
 }
 
-void DrawWaveform(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color) {
+void DrawWaveformSingle(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color) {
     if (samples == NULL || count == 0) return;
 
     float centerY = canvasHeight / 2.0f;
@@ -152,9 +182,29 @@ void DrawWaveform(const float *samples, size_t count, int canvasWidth, int canva
         }
         DrawRectangleV(position, size, color);
     }
+
+    DrawLine(0, canvasHeight / 2, canvasWidth, canvasHeight / 2, color);
 }
 
-static void framesCallback(void *frames, unsigned int frameCount) {
+void DrawWaveformHalf(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color) {
+    if (samples == NULL || count == 0) return;
+
+    const float scale = (canvasHeight - 1) / global_max;
+    const float barSize = (float) canvasWidth / count;
+
+    for (int x = 0; x < canvasWidth; x++) {
+        size_t index = (size_t) x * count / canvasWidth;
+
+        float sampleY = log1pf(samples[index] * 8.0f) / log1pf(8.0f) * scale;
+
+        if (sampleY < 0) sampleY = 0;
+        if (sampleY >= canvasHeight) sampleY = canvasHeight - 1;
+
+        DrawRectangleV((Vector2){.x = x, .y = canvasHeight - sampleY}, (Vector2){.x = barSize, .y = sampleY}, color);
+    }
+}
+
+static void amplitudeCallback(void *frames, unsigned int frameCount) {
     float* in = frames;
     for (unsigned int i = 0; i < frameCount; i+=2) {
         float mono = (in[i * 2] + in[i * 2 + 1]) * 0.5f;
@@ -162,11 +212,47 @@ static void framesCallback(void *frames, unsigned int frameCount) {
         if (global_count < MAX_FRAMES) {
             global_frames[global_count++] = mono;
         } else {
-            memmove(global_frames,
-                    global_frames + 1,
-                    (MAX_FRAMES - 1) * sizeof(float));
+            memmove(global_frames, global_frames + 1, (MAX_FRAMES - 1) * sizeof(float));
 
             global_frames[MAX_FRAMES - 1] = mono;
+        }
+    }
+}
+
+static void fftCallback(void *frames, unsigned int frameCount) {
+    float *in = frames;
+
+    float complex fft_buf[frameCount];
+    float complex fft_tmp[frameCount];
+
+    for (size_t i = 0; i < frameCount; i++) {
+        fft_buf[i] = (in[i * 2] + in[i * 2 + 1]) * 0.5f;
+        fft_tmp[i] = fft_buf[i];
+    }
+
+    fft(fft_buf, fft_tmp, frameCount, 1);
+
+    for (size_t i = 0; i < frameCount / 2; i++) {
+        float abs = cabsf(fft_buf[i]) / frameCount;
+        global_frames[i] = (abs + global_frames[i]) / 2;
+        global_max = fmaxf(global_max, global_frames[i]);
+    }
+
+    global_count = frameCount / 2;
+}
+
+static void fft(float complex *in, float complex *out, size_t n, size_t step) {
+    if (step < n) {
+        fft(out, in, n, step * 2);
+        fft(out + step, in + step, n, step * 2);
+
+        const float pi = 4.0f * atanf(1.0f);
+
+        for (size_t i = 0; i < n; i += 2 * step) {
+            float complex t = cexpf(-I * pi * (float)i / (float)n) * out[i + step];
+
+            in[i / 2] = out[i] + t;
+            in[(i + n) / 2] = out[i] - t;
         }
     }
 }
@@ -207,7 +293,7 @@ void LoadTrack(Player* player) {
     *track = LoadMusicStream(path);
     track->looping = false;
 
-    AttachAudioStreamProcessor(track->stream, framesCallback);
+    AttachAudioStreamProcessor(track->stream, player->callback);
 
     PlayMusicStream(*track);
 
@@ -216,6 +302,6 @@ void LoadTrack(Player* player) {
 }
 
 void UnloadTrack(Player* player) {
-    DetachAudioStreamProcessor(player->currentTrack.stream, framesCallback);
+    DetachAudioStreamProcessor(player->currentTrack.stream, player->callback);
     UnloadMusicStream(player->currentTrack);
 }
