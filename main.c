@@ -1,3 +1,4 @@
+#include <stdlib.h>
 #include <time.h>
 #include <raylib.h>
 #include <stdio.h>
@@ -6,7 +7,6 @@
 #include <complex.h>
 
 #define MAX_FRAMES 1024
-#define VISUALIZATION_MODE VISUALIZATION_AMPLITUDE
 
 static const char* PLAYLIST_DIR = "audio";
 static const int SCREEN_WIDTH = 1200;
@@ -34,6 +34,14 @@ typedef struct Player {
     float currentTrackDuration;
 } Player;
 
+typedef struct Options {
+    Color accentColor;
+    Color backgroundColor;
+    VisualizationMode mode;    
+} Options;
+
+int ParseArgs(int argc, char** argv, Options* options);
+
 void DrawWaveformSingle(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
 void DrawWaveformHalf(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
 static void AmplitudeCallback(void *frames, unsigned int frameCount);
@@ -46,13 +54,16 @@ void LoadTrack(Player* player);
 void UnloadTrack(Player* player);
 
 
-int main(void) {
+int main(int argc, char** argv) {
+    Options options = {0};
+    ParseArgs(argc, argv, &options);
+
     InitWindow(SCREEN_WIDTH, SCREEN_HEIGHT, "nathair");
     SetTargetFPS(30);
 
     Player player = (Player) {0};
 
-    switch (VISUALIZATION_MODE) {
+    switch (options.mode) {
         case VISUALIZATION_AMPLITUDE:
             player.callback = AmplitudeCallback;
             break;
@@ -86,7 +97,6 @@ int main(void) {
         
         int screenWidth = GetScreenWidth();
         int screenHeight = GetScreenHeight();
-        Color accent = CLITERAL(Color){ 243, 141, 112, 255 };
 
         const char *timestamp = FormatTimestamp(
             player.currentTrackElapsed, 
@@ -126,18 +136,18 @@ int main(void) {
         }
 
         BeginDrawing();
-            ClearBackground(CLITERAL(Color){ 44, 37, 37, 255 });
+            ClearBackground(options.backgroundColor);
 
-            switch (VISUALIZATION_MODE) {
+            switch (options.mode) {
                 case VISUALIZATION_AMPLITUDE:
-                    DrawWaveformSingle(global_frames, global_count, screenWidth, screenHeight, accent);
+                    DrawWaveformSingle(global_frames, global_count, screenWidth, screenHeight, options.accentColor);
                     break;
                 case VISUALIZATION_FFT:
-                    DrawWaveformHalf(global_frames, global_count, screenWidth, screenHeight, accent);
+                    DrawWaveformHalf(global_frames, global_count, screenWidth, screenHeight, options.accentColor);
                     break;
             }
 
-            DrawText(timestamp, (screenWidth - textWidth) / 2, screenHeight - fontSize - 20, fontSize, accent);
+            DrawText(timestamp, (screenWidth - textWidth) / 2, screenHeight - fontSize - 20, fontSize, options.accentColor);
         EndDrawing();
     }
 
@@ -147,6 +157,63 @@ int main(void) {
     UnloadRandomSequence(player.shuffledIndices);
     CloseWindow();
     
+    return 0;
+}
+
+int ParseHexString(const char* in, Color* out) {
+    if (!in || !out) return 1;
+
+    char *end;
+    unsigned long hex = strtoul(in, &end, 16);
+
+    if (end == in || *end != '\0' || hex == 0) return 1;
+
+    *out = GetColor(hex);
+
+    return 0;
+}
+
+int ParseArgs(int argc, char** argv, Options* options) {
+    for (int i = 0; i < argc; i++) {
+        if (strcmp("-b", argv[i]) == 0 || strcmp("--background", argv[i]) == 0) {
+            if (i + 1 > argc) { 
+                fprintf(stderr, "Missing value for -b/--background\n");
+                return 1;
+            }
+            const char *value = argv[++i];
+            if (ParseHexString(value, &options->backgroundColor) != 0) {
+                fprintf(stderr, "Invalid value '%s' for -b/--background\n", argv[i]);
+            }
+        }
+        else if (strcmp("-a", argv[i]) == 0 || strcmp("--accent", argv[i]) == 0) {
+            if (i + 1 > argc) { 
+                fprintf(stderr, "Missing value for -a/--accent\n");
+                return 1;
+            }
+            const char *value = argv[++i];
+            if (ParseHexString(value, &options->accentColor) != 0) {
+                fprintf(stderr, "Invalid value '%s' for -a/--accent\n", argv[i]);
+            }
+        }
+        else if (strcmp("-m", argv[i]) == 0 || strcmp("--mode", argv[i]) == 0) {
+            if (i + 1 > argc) { 
+                fprintf(stderr, "Missing value for -m/--mode\n");
+                return 1;
+            }
+            const char* value = argv[++i];
+
+            if (strcmp(value, "amplitude") == 0) {
+                options->mode = VISUALIZATION_AMPLITUDE;
+            }
+            else if (strcmp(value, "fft") == 0) {
+                options->mode = VISUALIZATION_FFT;
+            }
+            else {
+                fprintf(stderr, "Invalid value '%s' for -m/--mode\n", argv[i]);
+            }
+        }
+    }
+
     return 0;
 }
 
