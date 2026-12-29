@@ -1,15 +1,4 @@
-#ifdef _WIN32
-    #include <windows.h>
-    #define SLEEP_MS(ms) Sleep(ms)
-#else
-    #define _DEFAULT_SOURCE
-    #include <time.h>
-    #define SLEEP_MS(ms) do { \
-        struct timespec ts = { .tv_sec = (ms) / 1000, .tv_nsec = ((ms) % 1000) * 1000000L }; \
-        nanosleep(&ts, NULL); \
-    } while (0)
-#endif
-
+#include <time.h>
 #include <raylib.h>
 #include <stdio.h>
 #include <string.h>
@@ -17,7 +6,7 @@
 #include <complex.h>
 
 #define MAX_FRAMES 1024
-#define VISUALIZATION_MODE AMPLITUDE
+#define VISUALIZATION_MODE VISUALIZATION_AMPLITUDE
 
 static const char* PLAYLIST_DIR = "audio";
 static const int SCREEN_WIDTH = 1200;
@@ -29,7 +18,7 @@ size_t global_count = 0;
 
 typedef void (*Callback)(void *frames, unsigned int frameCount);
 
-typedef enum VisualizationMode { AMPLITUDE, FFT } VisualizationMode;
+typedef enum VisualizationMode { VISUALIZATION_AMPLITUDE, VISUALIZATION_FFT } VisualizationMode;
 
 typedef struct Player {
     FilePathList playlist;
@@ -47,10 +36,10 @@ typedef struct Player {
 
 void DrawWaveformSingle(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
 void DrawWaveformHalf(const float *samples, size_t count, int canvasWidth, int canvasHeight, Color color);
-static void amplitudeCallback(void *frames, unsigned int frameCount);
-static void fftCallback(void *frames, unsigned int frameCount);
-static void fft(float complex *buf, float complex *out, size_t n, size_t step);
-static const char *formatTimestamp(int currentDuration, int totalDuration, const char* title);
+static void AmplitudeCallback(void *frames, unsigned int frameCount);
+static void FFTCallback(void *frames, unsigned int frameCount);
+static void FFT(float complex *buf, float complex *out, size_t n, size_t step);
+static const char *FormatTimestamp(int currentDuration, int totalDuration, const char* title);
 
 int LoadPlaylist(Player* player);
 void LoadTrack(Player* player);
@@ -64,11 +53,11 @@ int main(void) {
     Player player = (Player) {0};
 
     switch (VISUALIZATION_MODE) {
-        case AMPLITUDE:
-            player.callback = amplitudeCallback;
+        case VISUALIZATION_AMPLITUDE:
+            player.callback = AmplitudeCallback;
             break;
-        case FFT:
-            player.callback = fftCallback;
+        case VISUALIZATION_FFT:
+            player.callback = FFTCallback;
             break;
         default:
             fprintf(stderr, "Unknown VISUALIZATION_MODE entered...");
@@ -83,7 +72,7 @@ int main(void) {
     LoadTrack(&player);
 
     while (!WindowShouldClose()) {
-        if (!IsMusicStreamPlaying(player.currentTrack)) {
+        if (!IsMusicStreamPlaying(player.currentTrack) && player.currentTrackElapsed > player.currentTrackDuration) {
             UnloadTrack(&player);
 
             size_t nextIndex = player.currentIndex++;
@@ -99,7 +88,7 @@ int main(void) {
         int screenHeight = GetScreenHeight();
         Color accent = CLITERAL(Color){ 243, 141, 112, 255 };
 
-        const char *timestamp = formatTimestamp(
+        const char *timestamp = FormatTimestamp(
             player.currentTrackElapsed, 
             player.currentTrackDuration, 
             player.currentTrackPath
@@ -131,15 +120,19 @@ int main(void) {
             float targetPosition = fminf(fmaxf(player.currentTrackElapsed + 5, 0), player.currentTrackDuration) ;
             SeekMusicStream(player.currentTrack, targetPosition);
         }
+        else if (IsKeyPressed(KEY_SPACE)) {
+            if (IsMusicStreamPlaying(player.currentTrack)) PauseMusicStream(player.currentTrack);
+            else ResumeMusicStream(player.currentTrack);
+        }
 
         BeginDrawing();
             ClearBackground(CLITERAL(Color){ 44, 37, 37, 255 });
 
             switch (VISUALIZATION_MODE) {
-                case AMPLITUDE:
+                case VISUALIZATION_AMPLITUDE:
                     DrawWaveformSingle(global_frames, global_count, screenWidth, screenHeight, accent);
                     break;
-                case FFT:
+                case VISUALIZATION_FFT:
                     DrawWaveformHalf(global_frames, global_count, screenWidth, screenHeight, accent);
                     break;
             }
@@ -204,7 +197,7 @@ void DrawWaveformHalf(const float *samples, size_t count, int canvasWidth, int c
     }
 }
 
-static void amplitudeCallback(void *frames, unsigned int frameCount) {
+static void AmplitudeCallback(void *frames, unsigned int frameCount) {
     float* in = frames;
     for (unsigned int i = 0; i < frameCount; i+=2) {
         float mono = (in[i * 2] + in[i * 2 + 1]) * 0.5f;
@@ -219,7 +212,7 @@ static void amplitudeCallback(void *frames, unsigned int frameCount) {
     }
 }
 
-static void fftCallback(void *frames, unsigned int frameCount) {
+static void FFTCallback(void *frames, unsigned int frameCount) {
     float *in = frames;
 
     float complex fft_buf[frameCount];
@@ -230,7 +223,7 @@ static void fftCallback(void *frames, unsigned int frameCount) {
         fft_tmp[i] = fft_buf[i];
     }
 
-    fft(fft_buf, fft_tmp, frameCount, 1);
+    FFT(fft_buf, fft_tmp, frameCount, 1);
 
     for (size_t i = 0; i < frameCount / 2; i++) {
         float abs = cabsf(fft_buf[i]) / frameCount;
@@ -241,10 +234,10 @@ static void fftCallback(void *frames, unsigned int frameCount) {
     global_count = frameCount / 2;
 }
 
-static void fft(float complex *in, float complex *out, size_t n, size_t step) {
+static void FFT(float complex *in, float complex *out, size_t n, size_t step) {
     if (step < n) {
-        fft(out, in, n, step * 2);
-        fft(out + step, in + step, n, step * 2);
+        FFT(out, in, n, step * 2);
+        FFT(out + step, in + step, n, step * 2);
 
         const float pi = 4.0f * atanf(1.0f);
 
@@ -257,7 +250,7 @@ static void fft(float complex *in, float complex *out, size_t n, size_t step) {
     }
 }
 
-static const char *formatTimestamp(int currentDuration, int totalDuration, const char* title) {
+static const char *FormatTimestamp(int currentDuration, int totalDuration, const char* title) {
     return TextFormat(
         "[%02d:%02d / %02d:%02d] - %s",
         currentDuration / 60,
