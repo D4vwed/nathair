@@ -87,7 +87,7 @@ int main(int argc, char** argv) {
             UnloadTrack(&player);
 
             size_t nextIndex = player.currentIndex++;
-            if (nextIndex > player.playlist.count) player.currentIndex = 0;
+            if (nextIndex >= player.playlist.count) player.currentIndex = 0;
 
             LoadTrack(&player);
         }
@@ -119,16 +119,24 @@ int main(int argc, char** argv) {
         else if (ctrlDown && IsKeyPressed(KEY_RIGHT)) {
             UnloadTrack(&player);
             size_t nextIndex = player.currentIndex++;
-            if (nextIndex > player.playlist.count) player.currentIndex = 0;
+            if (nextIndex >= player.playlist.count) player.currentIndex = 0;
             LoadTrack(&player);
         }
         else if (IsKeyPressed(KEY_LEFT)) {
-            float targetPosition = fminf(fmaxf(player.currentTrackElapsed - 5, 0), player.currentTrackDuration) ;
+            float targetPosition = fmaxf(player.currentTrackElapsed - 5.0f, 0.0f);
             SeekMusicStream(player.currentTrack, targetPosition);
         }
         else if (IsKeyPressed(KEY_RIGHT)) {
-            float targetPosition = fminf(fmaxf(player.currentTrackElapsed + 5, 0), player.currentTrackDuration) ;
-            SeekMusicStream(player.currentTrack, targetPosition);
+            float targetPosition = fminf(player.currentTrackElapsed + 5.0f, player.currentTrackDuration);
+
+            if (targetPosition >= player.currentTrackDuration) {
+                UnloadTrack(&player);
+                int nextIndex = player.currentIndex++;
+                if (nextIndex >= player.playlist.count) player.currentIndex = 0;
+                LoadTrack(&player);
+            } else {
+                SeekMusicStream(player.currentTrack, targetPosition);
+            }
         }
         else if (IsKeyPressed(KEY_SPACE)) {
             if (IsMusicStreamPlaying(player.currentTrack)) PauseMusicStream(player.currentTrack);
